@@ -11,6 +11,6 @@ int db_write(void* src);
 int db_append(void* src);
 int db_delete(int record_num);
 int db_record_count(void);
-void db_list_all(void (*printer)(void* data));
+void db_list_all(void (*printer)(int id, void* data));
 
 #endif

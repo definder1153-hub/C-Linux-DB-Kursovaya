@@ -112,7 +112,7 @@ int db_delete(int record_num) {
     return 0;
 }
 
-void db_list_all(void (*printer)(void* data)) {
+void db_list_all(void (*printer)(int id, void* data)) {
     if (db.fd == -1 || !printer) return;
     
     int count = db_record_count();
@@ -122,7 +122,7 @@ void db_list_all(void (*printer)(void* data)) {
     for (int i = 1; i <= count; i++) {
         db_goto(i);
         if (db_read(buffer)) {
-            printer(buffer);
+            printer(i, buffer);
         }
     }
     free(buffer);

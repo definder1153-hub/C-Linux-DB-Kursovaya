@@ -17,10 +17,10 @@ void send_response(int client_fd, int status, const char* message) {
 
 static char list_buffer[4096];
 
-void collect_record(void* data) {
+void collect_record(int id, void* data) {
     char* rec = (char*)data;
     char line[RECORD_SIZE + 20];
-    snprintf(line, sizeof(line), "[%s]\n", rec);
+    snprintf(line, sizeof(line), "[%d] = %s\n", id, rec);
     strncat(list_buffer, line, sizeof(list_buffer) - strlen(list_buffer) - 1);
 }
 
@@ -36,7 +36,7 @@ void strip_quotes(char* str) {
 }
 
 void handle_command(int client_fd, char* cmd, char* arg1, char* arg2) {
-    printf("DEBUG: cmd='%s' arg1='%s' arg2='%s'\n", cmd, arg1, arg2);
+    printf("Client id = %d DEBUG: cmd='%s' arg1='%s' arg2='%s'\n",client_fd-3, cmd, arg1, arg2);
     
     if (strcmp(cmd, "open") == 0) {
         if (db_open("database.dat", RECORD_SIZE) == 0) {
@@ -210,50 +210,49 @@ void* client_handler(void* arg) {
 }
 
 int main() {
-    unlink(SOCKET_PATH);
+    unlink(SOCKET_PATH); //закрываем файл сокета, если такой образовался, чтоб не было ошибки, что такой сокет уже есть
     
-    int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int server_fd = socket(AF_UNIX, SOCK_STREAM, 0); // пытаемся создать сокет, если ответ -1 ошибка, выводим ее
     if (server_fd == -1) {
         perror("socket");
         exit(1);
     }
     
-    struct sockaddr_un addr;
+    struct sockaddr_un addr; // в целом всё тоже самое делаем что и в клиенте
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     strncpy(addr.sun_path, SOCKET_PATH, sizeof(addr.sun_path) - 1);
     
-    if (bind(server_fd, (struct sockaddr*)&addr, sizeof(addr)) == -1) {
+    if (bind(server_fd, (struct sockaddr*)&addr, sizeof(addr)) == -1) { // пытаемся привязать сокет к файлу
         perror("bind");
         exit(1);
     }
     
-    if (listen(server_fd, 5) == -1) {
+    if (listen(server_fd, 5) == -1) { //переводим сокет в режим ожидания, 5 подключений максимум, иначе выводим ошибку, закрываемся
         perror("listen");
         exit(1);
     }
     
-    printf("Server listening on %s\n", SOCKET_PATH);
+    printf("Server listening on %s\n", SOCKET_PATH); //все хорошо - логируем
     printf("Press Ctrl+C to stop the server\n\n");
     
-    while (1) {
-        int client_fd = accept(server_fd, NULL, NULL);
-        if (client_fd == -1) {
+    while (1) { //бесконечный цикл для сервера
+        int client_fd = accept(server_fd, NULL, NULL); //accept - ждет подключения и заносим новый сокет в client_fd
+        if (client_fd == -1) { //если ошибка, выводим ее
             perror("accept");
-            continue;
+            continue; //перелистываем цикл к след шагу и повторяем все действия
         }
         
-        pthread_t thread;
-        int* pclient = malloc(sizeof(int));
-        if (!pclient) {
+        pthread_t thread; //определяем поток
+        int* pclient = malloc(sizeof(int)); // выделяем именно указатель на память для клиента, а не значение переменной, чтоб не было ошибки, что оба клиента с id 4
+        if (!pclient) { // если malloc не отработал, закрываем коннект, снова перелистываем цикл
             close(client_fd);
             continue;
         }
-        *pclient = client_fd;
-        pthread_create(&thread, NULL, client_handler, pclient);
-        pthread_detach(thread);
+        *pclient = client_fd; //в память помещаем значение дескриптора
+        printf("Connect client: %d\n", client_fd-3);//-3 - тк 3 дескрипторы сразу заняты, stdin(0), stout(1), stderr(2), (3) для сервера, (4)первый клиент -3 для читаемости
+        pthread_create(&thread, NULL, client_handler, pclient); // создаем поток, указываем основную функцию в потоке у нас client_handler
+        pthread_detach(thread); // отсоединяем поток от основы
     }
-    
-    close(server_fd);
     return 0;
 }
