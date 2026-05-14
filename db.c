@@ -49,15 +49,12 @@ int db_record_count(void) {
 
 int db_goto(int record_num) {
     if (db.fd == -1) return -1;
-    // record_num: 1-based, специальное значение 0 -> в конец
     if (record_num == 0) {
         lseek(db.fd, 0, SEEK_END);
         return 1;
     }
-    int count = db_record_count();
-    if (record_num < 1 || record_num > count) {
-        return 0;
-    }
+    // Убираем проверку на существование записи
+    // Позволяем перемещаться на ЛЮБУЮ позицию
     off_t offset = (record_num - 1) * db.recsize;
     lseek(db.fd, offset, SEEK_SET);
     return 1;

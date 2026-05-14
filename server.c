@@ -8,7 +8,6 @@
 #include "common.h"
 #include "db.h"
 
-// Функция для отправки ответа клиенту
 void send_response(int client_fd, int status, const char* message) {
     Response resp;
     resp.status = status;
@@ -16,10 +15,8 @@ void send_response(int client_fd, int status, const char* message) {
     send(client_fd, &resp, sizeof(resp), 0);
 }
 
-// Глобальная переменная для сбора списка записей
 static char list_buffer[4096];
 
-// Функция-колбэк для db_list_all
 void collect_record(void* data) {
     char* rec = (char*)data;
     char line[RECORD_SIZE + 20];
@@ -27,27 +24,20 @@ void collect_record(void* data) {
     strncat(list_buffer, line, sizeof(list_buffer) - strlen(list_buffer) - 1);
 }
 
-// Функция для извлечения текста из кавычек
-void extract_quoted_text(char* input, char* output, int max_len) {
-    char* start = strchr(input, '"');
-    if (start) {
-        char* end = strchr(start + 1, '"');
-        if (end) {
-            int len = end - start - 1;
-            if (len > max_len - 1) len = max_len - 1;
-            strncpy(output, start + 1, len);
-            output[len] = '\0';
-            return;
-        }
+// Функция для удаления кавычек
+void strip_quotes(char* str) {
+    if (!str) return;
+    int len = strlen(str);
+    if (len >= 2 && str[0] == '"' && str[len-1] == '"') {
+        // Сдвигаем строку влево, убирая первую и последнюю кавычки
+        memmove(str, str + 1, len - 1);
+        str[len - 2] = '\0';
     }
-    // Если кавычек нет, просто копируем как есть (обрезая пробелы)
-    while (*input == ' ') input++;
-    strncpy(output, input, max_len - 1);
-    output[max_len - 1] = '\0';
 }
 
-// Обработка одной команды
 void handle_command(int client_fd, char* cmd, char* arg1, char* arg2) {
+    printf("DEBUG: cmd='%s' arg1='%s' arg2='%s'\n", cmd, arg1, arg2);
+    
     if (strcmp(cmd, "open") == 0) {
         if (db_open("database.dat", RECORD_SIZE) == 0) {
             send_response(client_fd, 0, "Database opened/created");
@@ -55,59 +45,49 @@ void handle_command(int client_fd, char* cmd, char* arg1, char* arg2) {
             send_response(client_fd, -1, "Failed to open database");
         }
     }
-    else if (strcmp(cmd, "read") == 0 && arg1[0]) {
+    else if (strcmp(cmd, "read") == 0) {
         int num = atoi(arg1);
         char buffer[RECORD_SIZE];
         memset(buffer, 0, RECORD_SIZE);
         
-        if (db_goto(num) && db_read(buffer)) {
+        if (num > 0 && db_goto(num) && db_read(buffer)) {
             char msg[RECORD_SIZE + 50];
             snprintf(msg, sizeof(msg), "Record %d: %s", num, buffer);
             send_response(client_fd, 0, msg);
         } else {
-            send_response(client_fd, -1, "Read failed (invalid record?)");
+            send_response(client_fd, -1, "Read failed");
         }
     }
-    else if (strcmp(cmd, "write") == 0 && arg1[0]) {
-        int num = atoi(arg1);
-        
-        // Извлекаем текст из arg2 (который может содержать кавычки)
-        char text[RECORD_SIZE];
-        memset(text, 0, RECORD_SIZE);
-        extract_quoted_text(arg2, text, RECORD_SIZE);
-        
-        // Если текст пустой, пробуем извлечь из оставшейся части команды
-        if (strlen(text) == 0 && strlen(arg2) > 0) {
-            strncpy(text, arg2, RECORD_SIZE - 1);
-        }
-        
-        // Подготавливаем запись фиксированной длины
-        char buffer[RECORD_SIZE];
-        memset(buffer, 0, RECORD_SIZE);
-        strncpy(buffer, text, RECORD_SIZE - 1);
-        
-        if (db_goto(num) && db_write(buffer)) {
-            char msg[100];
-            snprintf(msg, sizeof(msg), "Write successful to record %d", num);
-            send_response(client_fd, 0, msg);
-        } else {
-            send_response(client_fd, -1, "Write failed");
-        }
+    else if (strcmp(cmd, "write") == 0) {
+    int num = atoi(arg1);
+    
+    // Удаляем кавычки из arg2
+    strip_quotes(arg2);
+    
+    char buffer[RECORD_SIZE];
+    memset(buffer, 0, RECORD_SIZE);
+    strncpy(buffer, arg2, RECORD_SIZE - 1);
+    
+    printf("DEBUG: Writing to record %d: '%s' (after strip)\n", num, buffer);
+    
+    if (num > 0 && db_goto(num) && db_write(buffer)) {
+        char msg[100];
+        snprintf(msg, sizeof(msg), "Write successful to record %d", num);
+        printf("DEBUG: Sending SUCCESS response\n");  // ДОБАВИТЬ
+        send_response(client_fd, 0, msg);
+    } else {
+        printf("DEBUG: Sending ERROR response\n");     // ДОБАВИТЬ
+        printf("DEBUG: db_goto result: %d\n", db_goto(num));  // ДОБАВИТЬ
+        send_response(client_fd, -1, "Write failed");
+    }
     }
     else if (strcmp(cmd, "append") == 0) {
-        // Извлекаем текст из arg1
-        char text[RECORD_SIZE];
-        memset(text, 0, RECORD_SIZE);
-        extract_quoted_text(arg1, text, RECORD_SIZE);
-        
-        // Если текст пустой, пробуем использовать arg1 как есть
-        if (strlen(text) == 0 && strlen(arg1) > 0) {
-            strncpy(text, arg1, RECORD_SIZE - 1);
-        }
+        // Удаляем кавычки из arg1
+        strip_quotes(arg1);
         
         char buffer[RECORD_SIZE];
         memset(buffer, 0, RECORD_SIZE);
-        strncpy(buffer, text, RECORD_SIZE - 1);
+        strncpy(buffer, arg1, RECORD_SIZE - 1);
         
         if (db_append(buffer)) {
             send_response(client_fd, 0, "Append successful");
@@ -115,7 +95,7 @@ void handle_command(int client_fd, char* cmd, char* arg1, char* arg2) {
             send_response(client_fd, -1, "Append failed");
         }
     }
-    else if (strcmp(cmd, "delete") == 0 && arg1[0]) {
+    else if (strcmp(cmd, "delete") == 0) {
         int num = atoi(arg1);
         if (db_delete(num) == 0) {
             send_response(client_fd, 0, "Delete successful");
@@ -124,7 +104,6 @@ void handle_command(int client_fd, char* cmd, char* arg1, char* arg2) {
         }
     }
     else if (strcmp(cmd, "list") == 0) {
-        // Очищаем буфер для сбора списка
         list_buffer[0] = '\0';
         db_list_all(collect_record);
         
@@ -138,84 +117,10 @@ void handle_command(int client_fd, char* cmd, char* arg1, char* arg2) {
         send_response(client_fd, 0, "Goodbye");
     }
     else {
-        send_response(client_fd, -1, "Unknown command. Available: open, read, write, append, delete, list, exit");
+        send_response(client_fd, -1, "Unknown command");
     }
 }
 
-// Функция для парсинга команды с поддержкой кавычек
-void parse_command(char* input, char* cmd, char* arg1, char* arg2) {
-    cmd[0] = arg1[0] = arg2[0] = '\0';
-    
-    // Пропускаем пробелы в начале
-    while (*input == ' ') input++;
-    
-    // Извлекаем команду
-    int i = 0;
-    while (input[i] && input[i] != ' ') {
-        cmd[i] = input[i];
-        i++;
-    }
-    cmd[i] = '\0';
-    
-    // Пропускаем пробелы после команды
-    while (input[i] == ' ') i++;
-    if (!input[i]) return;
-    
-    // Проверяем, начинается ли аргумент с кавычки
-    if (input[i] == '"') {
-        // Извлекаем текст в кавычках для arg1
-        int j = 0;
-        i++; // пропускаем открывающую кавычку
-        while (input[i] && input[i] != '"') {
-            arg1[j++] = input[i++];
-        }
-        arg1[j] = '\0';
-        if (input[i] == '"') i++;
-        
-        // Пропускаем пробелы после закрывающей кавычки
-        while (input[i] == ' ') i++;
-        
-        // Если есть второй аргумент (тоже в кавычках)
-        if (input[i] == '"') {
-            i++;
-            j = 0;
-            while (input[i] && input[i] != '"') {
-                arg2[j++] = input[i++];
-            }
-            arg2[j] = '\0';
-        }
-    } else {
-        // Обычный аргумент без кавычек
-        int j = 0;
-        while (input[i] && input[i] != ' ') {
-            arg1[j++] = input[i++];
-        }
-        arg1[j] = '\0';
-        
-        // Пропускаем пробелы
-        while (input[i] == ' ') i++;
-        
-        // Второй аргумент (может быть с кавычками или без)
-        if (input[i]) {
-            if (input[i] == '"') {
-                i++;
-                j = 0;
-                while (input[i] && input[i] != '"') {
-                    arg2[j++] = input[i++];
-                }
-                arg2[j] = '\0';
-            } else {
-                j = 0;
-                while (input[i] && input[i] != ' ') {
-                    arg2[j++] = input[i++];
-                }
-                arg2[j] = '\0';
-            }
-        }
-    }
-}
-
-// Функция потока для каждого клиента
 void* client_handler(void* arg) {
     int client_fd = *(int*)arg;
     free(arg);
@@ -225,13 +130,77 @@ void* client_handler(void* arg) {
     
     while ((n = recv(client_fd, buffer, sizeof(buffer) - 1, 0)) > 0) {
         buffer[n] = '\0';
-        
-        // Удаляем символ новой строки
         buffer[strcspn(buffer, "\n")] = '\0';
         
-        // Парсим команду
+        // Простой парсинг
         char cmd[MAX_COMMAND_LEN], arg1[256], arg2[RECORD_SIZE];
-        parse_command(buffer, cmd, arg1, arg2);
+        cmd[0] = arg1[0] = arg2[0] = '\0';
+        
+        // Ищем первое слово (команда)
+        char* space = strchr(buffer, ' ');
+        if (space) {
+            int cmd_len = space - buffer;
+            strncpy(cmd, buffer, cmd_len);
+            cmd[cmd_len] = '\0';
+            
+            // Ищем аргументы
+            char* rest = space + 1;
+            
+            // Пробуем найти первый аргумент
+            if (*rest == '"') {
+                // Текст в кавычках
+                rest++;
+                char* end_quote = strchr(rest, '"');
+                if (end_quote) {
+                    int len = end_quote - rest;
+                    strncpy(arg1, rest, len);
+                    arg1[len] = '\0';
+                    rest = end_quote + 1;
+                    
+                    // Второй аргумент (может быть в кавычках)
+                    while (*rest == ' ') rest++;
+                    if (*rest == '"') {
+                        rest++;
+                        end_quote = strchr(rest, '"');
+                        if (end_quote) {
+                            len = end_quote - rest;
+                            strncpy(arg2, rest, len);
+                            arg2[len] = '\0';
+                        }
+                    } else if (*rest) {
+                        // Обычный текст без кавычек
+                        char* space2 = strchr(rest, ' ');
+                        if (space2) {
+                            len = space2 - rest;
+                            strncpy(arg2, rest, len);
+                            arg2[len] = '\0';
+                        } else {
+                            strcpy(arg2, rest);
+                        }
+                    }
+                }
+            } else {
+                // Обычные аргументы без кавычек
+                int i = 0;
+                while (rest[i] && rest[i] != ' ') {
+                    arg1[i] = rest[i];
+                    i++;
+                }
+                arg1[i] = '\0';
+                
+                if (rest[i] == ' ') {
+                    i++;
+                    int j = 0;
+                    while (rest[i]) {
+                        arg2[j++] = rest[i++];
+                    }
+                    arg2[j] = '\0';
+                }
+            }
+        } else {
+            // Нет аргументов
+            strcpy(cmd, buffer);
+        }
         
         handle_command(client_fd, cmd, arg1, arg2);
     }
@@ -241,7 +210,6 @@ void* client_handler(void* arg) {
 }
 
 int main() {
-    // Удаляем старый сокет, если есть
     unlink(SOCKET_PATH);
     
     int server_fd = socket(AF_UNIX, SOCK_STREAM, 0);
